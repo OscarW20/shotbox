@@ -88,9 +88,9 @@ struct PanelView: View {
     }
 
     @ViewBuilder private var footer: some View {
-        if library.pendingUndo != nil {
+        if library.pendingUndo != nil || model.undoError != nil {
             Divider()
-            UndoBar { model.undoTrash() }
+            UndoBar(error: model.undoError, canRetry: library.pendingUndo != nil) { model.undoTrash() }
         } else if model.prefs.panelOpens <= 10, !library.shots.isEmpty {
             Divider()
             Text("Click to copy · Drag into any app · Space to preview")
@@ -368,14 +368,24 @@ struct EmptyState: View {
 }
 
 struct UndoBar: View {
+    var error: String?
+    var canRetry = true
     let undo: () -> Void
     var body: some View {
         HStack(spacing: T.xs) {
-            Text("Moved to Trash").foregroundStyle(.secondary)
-            Text("·").foregroundStyle(.tertiary)
-            Button("Undo", action: undo).buttonStyle(.link)
+            if let error {
+                Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.red).accessibilityHidden(true)
+                Text(error).foregroundStyle(.red).lineLimit(2).truncationMode(.middle)
+            } else {
+                Text("Moved to Trash").foregroundStyle(.secondary)
+            }
+            if canRetry {
+                Text("·").foregroundStyle(.tertiary)
+                Button(error == nil ? "Undo" : "Try again", action: undo).buttonStyle(.link)
+            }
         }
         .font(.caption)
+        .padding(.horizontal, T.m)
         .frame(maxWidth: .infinity, minHeight: T.footerHeight)
         .transition(.opacity)
     }

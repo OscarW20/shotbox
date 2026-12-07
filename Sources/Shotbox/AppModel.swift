@@ -21,6 +21,8 @@ final class AppModel {
     var renamingID: URL?
     var renameError: String?
     var vanishedID: URL?
+    /// Why the last Undo failed, shown in the footer. Cleared on the next trash or a successful retry.
+    var undoError: String?
     /// The shortcut couldn't be registered (another app owns it).
     var hotKeyConflict = false
 
@@ -120,14 +122,28 @@ final class AppModel {
             let rest = library.shots
             selection = rest.isEmpty ? nil : rest[min(index, rest.count - 1)].id
         }
+        undoError = nil
         Announce.say("Moved to Trash")
         scheduleUndoClear()
     }
 
+    /// Puts the last trashed shot back. On failure the pending Undo is left as the library leaves it
+    /// (kept when a retry can work), the error is shown, and the bar stays up for another 5 s.
     func undoTrash() {
         undoTask?.cancel()
-        if let restored = try? library.undoTrash() { selection = restored.id }
-        library.clearUndo()
+        do {
+            if let restored = try library.undoTrash() {
+                selection = restored.id
+                Announce.say("Put back")
+            }
+            undoError = nil
+            library.clearUndo()
+        } catch {
+            undoError = "Couldn't put it back. \(error.localizedDescription)"
+            Announce.say(undoError ?? "")
+            NSSound.beep()
+            scheduleUndoClear()
+        }
     }
 
     private func scheduleUndoClear() {
@@ -137,6 +153,7 @@ final class AppModel {
             try? await Task.sleep(for: .seconds(5))
             guard !Task.isCancelled, let self, self.library.pendingUndo == pending else { return }
             self.library.clearUndo()
+            self.undoError = nil
         }
     }
 
