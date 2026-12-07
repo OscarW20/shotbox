@@ -19,21 +19,31 @@ bad() { echo "FAIL  $1"; fail=$((fail+1)); }
 
 was_running=$(pgrep -x Shotbox | head -1); was_path=""
 [[ -n $was_running ]] && was_path=$(ps -o comm= -p $was_running)
-osascript -l JavaScript Tests/clipboard.js save $CLIP >/dev/null || { echo "Couldn't save clipboard; stopping."; exit 1; }
+osascript -l JavaScript Tests/clipboard.js save $CLIP >/dev/null || { echo "Couldn't back up the clipboard; stopping before touching anything."; rm -rf $WORK; exit 1; }
 
 cleanup() {
+  local st=0
   pkill -x Shotbox 2>/dev/null
-  osascript -l JavaScript Tests/clipboard.js restore $CLIP >/dev/null || echo "WARN  clipboard not restored (copy left in $CLIP)"
+  # Test hook for Tests/clipboard-selftest.sh: simulate a damaged backup.
+  [[ -n ${SHOTBOX_E2E_BREAK_RESTORE:-} ]] && rm -f $CLIP/0-0.bin
+  if osascript -l JavaScript Tests/clipboard.js restore $CLIP >/dev/null; then
+    rm -rf $CLIP
+  else
+    echo "ERROR clipboard NOT restored. Your backup is kept in $CLIP"
+    echo "      restore it with: osascript -l JavaScript Tests/clipboard.js restore $CLIP"
+    st=3
+  fi
   [[ -n $was_path ]] && { "$was_path" >/dev/null 2>&1 &! }
-  [[ $fail -eq 0 && -d $WORK ]] && rm -rf $WORK
+  rm -rf $SCRATCH $WORK/base.png; rmdir $WORK 2>/dev/null
+  return $st
 }
-trap cleanup EXIT
+trap 'cleanup || exit 3' EXIT
 trap 'exit 130' INT TERM
 
 BASE=$WORK/base.png
 # A real PNG made from a system icon (no screen capture, so no Screen Recording permission needed).
 sips -s format png -z 300 400 /System/Library/CoreServices/CoreTypes.bundle/Contents/Resources/GenericDocumentIcon.icns --out $BASE >/dev/null 2>&1
-[[ -s $BASE ]] || { echo "Couldn't capture a test image"; exit 1; }
+[[ -s $BASE ]] || { echo "Couldn't make a test image"; exit 1; }
 img() { cp $BASE "$1"; }
 launch() {   # launch with test settings in the argument domain only
   pkill -x Shotbox; sleep 0.5

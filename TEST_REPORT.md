@@ -35,3 +35,9 @@ Note: the panel and toast open on the display with the active app, not necessari
 - Test images are made from a system icon, so no Screen Recording permission is needed.
 - Re-run on build `411b576`: 4 passed, 0 failed.
 - The first commit missed the script (`tests/` vs `Tests/` case); it's tracked now.
+
+## Update 2 — clipboard backup can't be lost (review blocker 2)
+- `Tests/clipboard.js` checks every write; a failed backup leaves no manifest. Restore loads and checks the whole backup *before* clearing the clipboard, verifies the clipboard afterwards, and never deletes the backup.
+- `Tests/e2e.sh` deletes the backup only after a verified restore. If restore fails it keeps the backup, prints the one-line command to restore it, and exits 3.
+- New `Tests/clipboard-selftest.sh` (your own clipboard is backed up and restored around it): 6 passed, 0 failed —
+  round trip keeps an image clipboard; failed backup write is reported; damaged backup fails without touching the clipboard; missing backup fails; e2e.sh with a broken restore exits 3 and keeps the backup; a normal e2e.sh run passes (4/4) and restores the image clipboard.
