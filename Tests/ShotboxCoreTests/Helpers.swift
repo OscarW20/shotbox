@@ -38,3 +38,23 @@ func waitUntil(timeout: TimeInterval = 5, _ condition: @MainActor () -> Bool) as
     }
     return condition()
 }
+
+/// A UserDefaults suite of its own, so tests never touch real settings.
+func scratchDefaults() -> UserDefaults {
+    let name = "shotbox-tests-\(UUID().uuidString)"
+    let defaults = UserDefaults(suiteName: name)!
+    defaults.removePersistentDomain(forName: name)
+    return defaults
+}
+
+/// FileManager whose next `moveItem` fails, to test error paths.
+final class FlakyFileManager: FileManager, @unchecked Sendable {
+    var failNextMove = false
+    override func moveItem(at srcURL: URL, to dstURL: URL) throws {
+        if failNextMove {
+            failNextMove = false
+            throw CocoaError(.fileWriteNoPermission)
+        }
+        try super.moveItem(at: srcURL, to: dstURL)
+    }
+}

@@ -192,6 +192,81 @@ import Testing
     }
 
     /// Uses the real Trash; deletes the trashed test file afterwards.
+    @Test func failedUndoKeepsPendingSoRetryWorks() async throws {
+        let tmp = try TempFolder()
+        try tmp.add("Screenshot 2026-12-07 at 10.00.00 shotbox-test-\(UUID().uuidString).png",
+                    created: Date().addingTimeInterval(-60))
+        let fm = FlakyFileManager()
+        let lib = ScreenshotLibrary(folder: tmp.url, filter: nameFilter, fileManager: fm, debounce: 0.05,
+                                    defaults: scratchDefaults())
+        await lib.start()
+        defer { lib.stop() }
+        let shot = try #require(lib.shots.first)
+        try lib.moveToTrash(shot)
+        let pending = try #require(lib.pendingUndo)
+
+        fm.failNextMove = true
+        #expect(throws: ScreenshotLibrary.ActionError.self) { try lib.undoTrash() }
+        #expect(lib.pendingUndo == pending) // still there to retry
+        #expect(FileManager.default.fileExists(atPath: pending.trashURL.path))
+
+        let restored = try #require(try lib.undoTrash())
+        #expect(restored.url == shot.url)
+        #expect(lib.pendingUndo == nil)
+        #expect(lib.shots == [restored])
+    }
+
+    /// Uses the real Trash.
+    @Test func undoClearsPendingWhenTheFileIsGoneFromTheTrash() async throws {
+        let tmp = try TempFolder()
+        try tmp.add("Screenshot 2026-12-07 at 10.00.00 shotbox-test-\(UUID().uuidString).png",
+                    created: Date().addingTimeInterval(-60))
+        let lib = makeLibrary(tmp)
+        await lib.start()
+        defer { lib.stop() }
+        try lib.moveToTrash(try #require(lib.shots.first))
+        let pending = try #require(lib.pendingUndo)
+        try FileManager.default.removeItem(at: pending.trashURL) // emptied the Trash meanwhile
+        #expect(throws: ScreenshotLibrary.ActionError.notFound) { try lib.undoTrash() }
+        #expect(lib.pendingUndo == nil)
+    }
+
+    @Test func renamedShotSurvivesRelaunchWhenTheMarkCantBeWritten() async throws {
+        let tmp = try TempFolder()
+        try tmp.add(shotName(1), created: Date().addingTimeInterval(-60))
+        let suite = "shotbox-tests-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        func library(_ defaults: UserDefaults) -> ScreenshotLibrary {
+            ScreenshotLibrary(folder: tmp.url, limit: 20, filter: nameFilter, fileManager: .default, debounce: 0.05,
+                              retryInterval: 2, defaults: defaults, markFile: { _ in false })
+        }
+        let lib = library(defaults)
+        await lib.start()
+        let renamed = try lib.rename(try #require(lib.shots.first), to: "Jira bug")
+        lib.stop()
+        #expect(!ScreenshotMark.isSet(on: renamed.url))
+
+        let relaunched = library(defaults)
+        await relaunched.start()
+        defer { relaunched.stop() }
+        #expect(relaunched.shots.map(\.filename) == ["Jira bug.png"])
+
+        let withoutBackup = library(scratchDefaults()) // proves the remembered ID is what kept it
+        await withoutBackup.start()
+        defer { withoutBackup.stop() }
+        #expect(withoutBackup.shots.isEmpty)
+    }
+
+    @Test func markWriteReportsFailure() throws {
+        #expect(!ScreenshotMark.set(on: URL(fileURLWithPath: "/nonexistent/shotbox-\(UUID().uuidString).png")))
+        let tmp = try TempFolder()
+        let file = try tmp.add(shotName(1))
+        #expect(ScreenshotMark.set(on: file))
+        #expect(ScreenshotMark.isSet(on: file))
+    }
+
+    /// Uses the real Trash; deletes the trashed test file afterwards. (round trip)
     @Test func trashAndUndo() async throws {
         let tmp = try TempFolder()
         try tmp.add("Screenshot 2026-12-07 at 10.00.00 shotbox-test-\(UUID().uuidString).png",

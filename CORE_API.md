@@ -48,9 +48,9 @@ Persisting the custom folder (UserDefaults) is the app's job.
 | `stop()` | stop watching |
 | `reload() async` | rescan now. Call after first-run access is granted or the Mac wakes. If the folder is deleted, renamed or replaced, the watcher re-arms on the current folder by itself; while it's `.missing` the library re-checks every 2 s |
 | `setFolder(_:) async` | switch folder from Settings; existing shots there don't fire `onNewScreenshot` |
-| `rename(_:to:) throws -> Screenshot` | renames on disk, keeps the extension, updates `shots` in place. Tags the file (xattr `app.shotbox.screenshot`) so it still counts as a screenshot under any name, also after a relaunch |
+| `rename(_:to:) throws -> Screenshot` | renames on disk, keeps the extension, updates `shots` in place. Tags the file (xattr `app.shotbox.screenshot`) so it still counts as a screenshot under any name, also after a relaunch. If the volume won't take the tag, the file ID is remembered in UserDefaults (`ShotboxCore.renamedScreenshotIDs`, last 200) instead |
 | `moveToTrash(_:) throws` | to the Trash, removed from `shots`, sets `pendingUndo` |
-| `undoTrash() throws -> Screenshot?` | puts it back (as "name 2.png" if the name was taken meanwhile); nil if nothing to undo |
+| `undoTrash() throws -> Screenshot?` | puts it back (as "name 2.png" if the name was taken meanwhile); nil if nothing to undo. On `.failed` `pendingUndo` is kept so "Try again" works; on `.notFound` (gone from the Trash) it's cleared |
 | `clearUndo()` | call when the 5 s Undo bar hides; the file stays in the Trash |
 
 Errors are `ScreenshotLibrary.ActionError` (`LocalizedError`, plain-English messages):

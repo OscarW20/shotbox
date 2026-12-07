@@ -28,15 +28,25 @@ public final class ScreenshotLibrary {
     @ObservationIgnored private var knownIDs: Set<FileID> = []
     @ObservationIgnored private var retryTask: Task<Void, Never>?
     @ObservationIgnored private let retryInterval: TimeInterval
+    @ObservationIgnored private let markFile: @Sendable (URL) -> Bool
+    @ObservationIgnored private let renamedStore: RenamedScreenshotStore
     @ObservationIgnored private var newestSeen: Date = .distantPast
     @ObservationIgnored private var hasLoaded = false
     @ObservationIgnored private var scanGeneration = 0
     @ObservationIgnored private let debounce: TimeInterval
 
-    public init(folder: URL, limit: Int = ScreenshotLibrary.defaultLimit,
+    public convenience init(folder: URL, limit: Int = ScreenshotLibrary.defaultLimit,
                 filter: ScreenshotFilter = ScreenshotFilter(),
                 fileManager: FileManager = .default, debounce: TimeInterval = 0.2,
-                retryInterval: TimeInterval = 2) {
+                retryInterval: TimeInterval = 2, defaults: UserDefaults = .standard) {
+        self.init(folder: folder, limit: limit, filter: filter, fileManager: fileManager, debounce: debounce,
+                  retryInterval: retryInterval, defaults: defaults, markFile: ScreenshotMark.set(on:))
+    }
+
+    init(folder: URL, limit: Int, filter: ScreenshotFilter, fileManager: FileManager, debounce: TimeInterval,
+         retryInterval: TimeInterval, defaults: UserDefaults, markFile: @escaping @Sendable (URL) -> Bool) {
+        self.markFile = markFile
+        self.renamedStore = RenamedScreenshotStore(defaults: defaults)
         self.retryInterval = retryInterval
         self.folder = folder.standardizedFileURL
         self.limit = limit
@@ -77,7 +87,7 @@ public final class ScreenshotLibrary {
     public func reload() async {
         scanGeneration += 1
         let generation = scanGeneration
-        let folder = self.folder, filter = self.filter, limit = self.limit, alsoAccept = knownIDs
+        let folder = self.folder, filter = self.filter, limit = self.limit, alsoAccept = knownIDs.union(renamedStore.ids)
         let status = ScreenshotFolder.status(of: folder)
         let result = status == .ok
             ? await Task.detached {
@@ -168,8 +178,11 @@ public final class ScreenshotLibrary {
         }
         do { try fileManager.moveItem(at: shot.url, to: target) }
         catch { throw ActionError.failed(error.localizedDescription) }
-        ScreenshotMark.set(on: target) // keeps counting as a screenshot under any name, across relaunches
-        if let id = FileID(path: target.path) { knownIDs.insert(id) }
+        // Keep it counting as a screenshot under any name, across relaunches: tag the file, and if the
+        // volume won't take the tag, remember its file ID instead.
+        let id = FileID(path: target.path)
+        if let id { knownIDs.insert(id) }
+        if !markFile(target), let id { renamedStore.remember(id) }
         let renamed = Screenshot(url: target, createdAt: shot.createdAt)
         known.insert(target)
         if let index = shots.firstIndex(of: shot) { shots[index] = renamed }
@@ -191,11 +204,15 @@ public final class ScreenshotLibrary {
     }
 
     /// Puts the last trashed shot back where it was. Returns it, or nil if there's nothing to undo.
+    /// On `.failed` the pending undo is kept so the user can try again; on `.notFound` (the file is
+    /// gone from the Trash) it's cleared, since a retry can't work.
     @discardableResult
     public func undoTrash() throws -> Screenshot? {
         guard let pending = pendingUndo else { return nil }
-        pendingUndo = nil
-        guard fileManager.fileExists(atPath: pending.trashURL.path) else { throw ActionError.notFound }
+        guard fileManager.fileExists(atPath: pending.trashURL.path) else {
+            pendingUndo = nil
+            throw ActionError.notFound
+        }
         var target = pending.original.url
         if fileManager.fileExists(atPath: target.path) {
             // Something took its name meanwhile: restore as "name 2.png".
@@ -207,9 +224,11 @@ public final class ScreenshotLibrary {
             } while fileManager.fileExists(atPath: target.path)
         }
         do { try fileManager.moveItem(at: pending.trashURL, to: target) }
-        catch { throw ActionError.failed(error.localizedDescription) }
+        catch { throw ActionError.failed(error.localizedDescription) } // pendingUndo kept for a retry
+        pendingUndo = nil
         let restored = Screenshot(url: target, createdAt: pending.original.createdAt)
         known.insert(restored.url)
+        if let id = FileID(path: target.path) { knownIDs.insert(id) }
         if restored.url.deletingLastPathComponent().standardizedFileURL == folder {
             shots = Array((shots.filter { $0.url != restored.url } + [restored]).sortedNewestFirst().prefix(limit))
         }
