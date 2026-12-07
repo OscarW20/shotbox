@@ -25,6 +25,8 @@ final class ToastController {
     private var keyMonitor: Any?
     private var plusOneTask: Task<Void, Never>?
     private var hideTask: Task<Void, Never>?
+    /// True while the fade-out runs; a shot arriving then must cancel it and slide back in.
+    private var hiding = false
 
     /// Asks the panel to open with this shot in rename mode.
     var renameInPanel: (Screenshot) -> Void = { _ in }
@@ -59,7 +61,13 @@ final class ToastController {
 
     func show(_ shot: Screenshot) {
         hideTask?.cancel()
-        let wasShown = panel.isVisible && state.shot != nil
+        // Replacing during a fade-out: stop it, or its completion would clear this new shot.
+        let wasHiding = hiding
+        if hiding {
+            animationTask?.cancel()
+            hiding = false
+        }
+        let wasShown = panel.isVisible && state.shot != nil && !wasHiding
         withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.25)) {
             state.shot = shot
             state.copied = app.prefs.autoCopy
@@ -80,11 +88,14 @@ final class ToastController {
     }
 
     func hide() {
-        guard panel.isVisible else { return }
+        guard panel.isVisible, !hiding else { return }
+        hideTask?.cancel()
+        hiding = true
         removeKeyMonitor()
         let end = panel.frame.offsetBy(dx: reduceMotion ? 0 : 24, dy: 0)
         animate(to: end, alpha: 0, duration: 0.2) { [weak self] in
-            guard let self, self.panel.alphaValue == 0 else { return }
+            guard let self, self.hiding else { return }
+            self.hiding = false
             self.panel.orderOut(nil)
             self.state.shot = nil
         }
@@ -171,8 +182,15 @@ struct ToastView: View {
     let dropped: () -> Void
     let rename: () -> Void
     let trash: () -> Void
-    @State private var image: NSImage?
+    /// The thumbnail and the shot it belongs to. Only shown (and dragged) when it matches the
+    /// current shot, so a replaced toast never shows one screenshot while copying another.
+    @State private var loaded: (url: URL, image: NSImage)?
     @State private var hovering = false
+
+    private var image: NSImage? {
+        guard let loaded, loaded.url == state.shot?.url else { return nil }
+        return loaded.image
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -240,8 +258,10 @@ struct ToastView: View {
         .onHover { hovering = $0 }
         .task(id: state.shot?.url) {
             guard let url = state.shot?.url else { return }
-            image = await ThumbnailCache.shared.thumbnail(
+            let thumb = await ThumbnailCache.shared.thumbnail(
                 for: url, size: CGSize(width: T.toastThumb.width * 2, height: T.toastThumb.height * 2))
+            guard url == state.shot?.url, let thumb else { return }
+            loaded = (url, thumb)
         }
     }
 
