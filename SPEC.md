@@ -42,7 +42,7 @@ moved or deleted outside Shotbox, the list updates within ~1 second.
 ## Screens
 - **Panel**: grid/list of 20 thumbnails, hover actions, empty state ("No screenshots yet: try ⌘⇧4").
 - **Toast**: one floating thumbnail with copy / reveal / close, bottom-right, above other windows.
-- **Settings**: the 4 options above.
+- **Settings**: the 5 options above.
 - **First-run sheet**: folder access + floating-thumbnail tip.
 
 ## Done means
