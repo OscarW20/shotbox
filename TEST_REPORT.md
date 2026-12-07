@@ -1,7 +1,7 @@
 # Shotbox test report — 2026-12-07 (Tester)
 
 Build `58d3377`, `dist/Shotbox.app`, tested on this Mac (3 displays) against a scratch folder.
-Playwright doesn't apply (native app), so automated checks are a shell script: `tests/e2e.sh`.
+Playwright doesn't apply (native app), so automated checks are a shell script: `Tests/e2e.sh`.
 
 | SPEC check | Result | How |
 |---|---|---|
@@ -10,8 +10,8 @@ Playwright doesn't apply (native app), so automated checks are a shell script: `
 | Toast off → nothing pops up | ✅ pass | screenshot after a new shot |
 | Panel: newest first, "Just now" labels | ✅ pass | `--open-panel`, screenshot |
 | Non-screenshot image (`holiday.png`) never appears | ✅ pass | panel showed 3 of 3 shots, no holiday.png |
-| Auto-copy off: clipboard untouched | ✅ pass | `tests/e2e.sh` |
-| Auto-copy on: image on clipboard | ✅ pass | `tests/e2e.sh` |
+| Auto-copy off: clipboard untouched | ✅ pass | `Tests/e2e.sh` |
+| Auto-copy on: image on clipboard | ✅ pass | `Tests/e2e.sh` |
 | No network | ✅ pass | `lsof -i` on the process: no sockets |
 | ⌥⇧S from another app | ⏳ manual | synthetic keypresses are blocked here |
 | Drag out of panel / toast into Finder, Slack | ⏳ manual | needs a real mouse |
@@ -27,3 +27,11 @@ Note: the panel and toast open on the display with the active app, not necessari
 3. Switch to Chrome, press ⌥⇧S. Expected: panel opens.
 4. Hover a tile, click it, ⌘V into TextEdit. Expected: image pastes.
 5. Space → Quick Look. Delete → Undo. Expected: file returns from Trash.
+
+## Update — e2e script made safe (review blocker)
+- Test settings go in as launch arguments, so your saved Shotbox preferences are never written or deleted (checked: `defaults export` identical before and after).
+- The whole clipboard is saved and restored by `Tests/clipboard.js`, including images and files (checked with a multi-format image on the clipboard).
+- Cleanup runs on any exit, including Ctrl-C (checked: clipboard restored, no Shotbox left running, temp folder removed). A Shotbox you had running is relaunched.
+- Test images are made from a system icon, so no Screen Recording permission is needed.
+- Re-run on build `411b576`: 4 passed, 0 failed.
+- The first commit missed the script (`tests/` vs `Tests/` case); it's tracked now.
