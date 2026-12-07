@@ -1,0 +1,145 @@
+import Foundation
+import Testing
+@testable import ShotboxCore
+
+@MainActor
+@Suite(.serialized) struct LibraryTests {
+    func makeLibrary(_ tmp: TempFolder) -> ScreenshotLibrary {
+        ScreenshotLibrary(folder: tmp.url, filter: nameFilter, debounce: 0.05)
+    }
+
+    @Test func loadsExistingWithoutNewEvents() async throws {
+        let tmp = try TempFolder()
+        try tmp.add(shotName(1), created: Date().addingTimeInterval(-60))
+        let lib = makeLibrary(tmp)
+        var newOnes: [Screenshot] = []
+        lib.onNewScreenshot = { newOnes.append($0) }
+        await lib.start()
+        defer { lib.stop() }
+        #expect(lib.shots.map(\.filename) == [shotName(1)])
+        #expect(lib.status == .ok)
+        #expect(newOnes.isEmpty)
+    }
+
+    @Test func watcherPicksUpNewShotAndIgnoresOthers() async throws {
+        let tmp = try TempFolder()
+        try tmp.add(shotName(1), created: Date().addingTimeInterval(-60))
+        let lib = makeLibrary(tmp)
+        var newOnes: [Screenshot] = []
+        lib.onNewScreenshot = { newOnes.append($0) }
+        await lib.start()
+        defer { lib.stop() }
+
+        try tmp.add("holiday.png")
+        try tmp.add(shotName(2))
+        #expect(await waitUntil { lib.shots.count == 2 })
+        #expect(lib.shots.first?.filename == shotName(2))
+        #expect(await waitUntil { newOnes.count == 1 })
+        #expect(newOnes.map(\.filename) == [shotName(2)])
+    }
+
+    @Test func externalDeleteAndRenameUpdateTheList() async throws {
+        let tmp = try TempFolder()
+        let a = try tmp.add(shotName(1), created: Date().addingTimeInterval(-120))
+        let b = try tmp.add(shotName(2), created: Date().addingTimeInterval(-60))
+        let lib = makeLibrary(tmp)
+        var newOnes: [Screenshot] = []
+        lib.onNewScreenshot = { newOnes.append($0) }
+        await lib.start()
+        defer { lib.stop() }
+
+        try FileManager.default.removeItem(at: a)
+        #expect(await waitUntil { lib.shots.count == 1 })
+        let renamed = tmp.url.appendingPathComponent(shotName(9))
+        try FileManager.default.moveItem(at: b, to: renamed)
+        #expect(await waitUntil { lib.shots.first?.filename == shotName(9) })
+        #expect(newOnes.isEmpty) // an older file under a new name isn't a new screenshot
+    }
+
+    @Test func keepsOnlyNewestTwenty() async throws {
+        let tmp = try TempFolder()
+        let base = Date().addingTimeInterval(-3600)
+        for i in 0..<20 { try tmp.add(shotName(i), created: base.addingTimeInterval(Double(i))) }
+        let lib = makeLibrary(tmp)
+        await lib.start()
+        defer { lib.stop() }
+        #expect(lib.shots.count == 20)
+        try tmp.add(shotName(30))
+        #expect(await waitUntil { lib.shots.first?.filename == shotName(30) })
+        #expect(lib.shots.count == 20)
+        #expect(!lib.shots.contains { $0.filename == shotName(0) })
+    }
+
+    @Test func renameKeepsExtensionAndChecksName() async throws {
+        let tmp = try TempFolder()
+        try tmp.add(shotName(1))
+        try tmp.add("Taken.png")
+        let lib = makeLibrary(tmp)
+        await lib.start()
+        defer { lib.stop() }
+        let shot = try #require(lib.shots.first)
+
+        #expect(throws: ScreenshotLibrary.ActionError.invalidName) { try lib.rename(shot, to: "a/b") }
+        #expect(throws: ScreenshotLibrary.ActionError.invalidName) { try lib.rename(shot, to: "  ") }
+        #expect(throws: ScreenshotLibrary.ActionError.nameTaken("Taken.png")) { try lib.rename(shot, to: "Taken") }
+
+        let renamed = try lib.rename(shot, to: "Jira bug")
+        #expect(renamed.filename == "Jira bug.png")
+        #expect(FileManager.default.fileExists(atPath: renamed.url.path))
+        #expect(!FileManager.default.fileExists(atPath: shot.url.path))
+        #expect(lib.shots.first == renamed)
+    }
+
+    @Test func missingFolderStatus() async throws {
+        let tmp = try TempFolder()
+        let lib = ScreenshotLibrary(folder: tmp.url.appendingPathComponent("gone"), filter: nameFilter)
+        await lib.start()
+        #expect(lib.status == .missing)
+        #expect(lib.shots.isEmpty)
+    }
+
+    @Test func setFolderSwitchesWithoutNewEvents() async throws {
+        let one = try TempFolder(), two = try TempFolder()
+        try one.add(shotName(1))
+        try two.add(shotName(2)); try two.add(shotName(3))
+        let lib = makeLibrary(one)
+        var newOnes: [Screenshot] = []
+        lib.onNewScreenshot = { newOnes.append($0) }
+        await lib.start()
+        defer { lib.stop() }
+        await lib.setFolder(two.url)
+        #expect(lib.shots.count == 2)
+        #expect(newOnes.isEmpty)
+        try two.add(shotName(4))
+        #expect(await waitUntil { newOnes.count == 1 })
+    }
+
+    /// Uses the real Trash; deletes the trashed test file afterwards.
+    @Test func trashAndUndo() async throws {
+        let tmp = try TempFolder()
+        try tmp.add("Screenshot 2026-12-07 at 10.00.00 shotbox-test-\(UUID().uuidString).png",
+                    created: Date().addingTimeInterval(-60))
+        let lib = makeLibrary(tmp)
+        await lib.start()
+        defer { lib.stop() }
+        let shot = try #require(lib.shots.first)
+
+        try lib.moveToTrash(shot)
+        #expect(lib.shots.isEmpty)
+        #expect(!FileManager.default.fileExists(atPath: shot.url.path))
+        let pending = try #require(lib.pendingUndo)
+        #expect(FileManager.default.fileExists(atPath: pending.trashURL.path))
+
+        let restored = try #require(try lib.undoTrash())
+        #expect(restored.url == shot.url)
+        #expect(lib.shots == [restored])
+        #expect(lib.pendingUndo == nil)
+        #expect(try lib.undoTrash() == nil)
+
+        try lib.moveToTrash(restored)
+        let second = try #require(lib.pendingUndo)
+        lib.clearUndo()
+        #expect(try lib.undoTrash() == nil)
+        try? FileManager.default.removeItem(at: second.trashURL)
+    }
+}
