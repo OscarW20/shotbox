@@ -25,6 +25,9 @@ public final class ScreenshotLibrary {
     @ObservationIgnored private let fileManager: FileManager
     @ObservationIgnored private var watcher: FolderWatcher?
     @ObservationIgnored private var known: Set<URL> = []
+    @ObservationIgnored private var knownIDs: Set<FileID> = []
+    @ObservationIgnored private var retryTask: Task<Void, Never>?
+    @ObservationIgnored private let retryInterval: TimeInterval
     @ObservationIgnored private var newestSeen: Date = .distantPast
     @ObservationIgnored private var hasLoaded = false
     @ObservationIgnored private var scanGeneration = 0
@@ -32,7 +35,9 @@ public final class ScreenshotLibrary {
 
     public init(folder: URL, limit: Int = ScreenshotLibrary.defaultLimit,
                 filter: ScreenshotFilter = ScreenshotFilter(),
-                fileManager: FileManager = .default, debounce: TimeInterval = 0.2) {
+                fileManager: FileManager = .default, debounce: TimeInterval = 0.2,
+                retryInterval: TimeInterval = 2) {
+        self.retryInterval = retryInterval
         self.folder = folder.standardizedFileURL
         self.limit = limit
         self.filter = filter
@@ -51,6 +56,8 @@ public final class ScreenshotLibrary {
     public func stop() {
         watcher?.stop()
         watcher = nil
+        retryTask?.cancel()
+        retryTask = nil
     }
 
     /// Switches to another folder (from Settings). Existing shots there don't count as new.
@@ -59,6 +66,7 @@ public final class ScreenshotLibrary {
         folder = newFolder.standardizedFileURL
         shots = []
         known = []
+        knownIDs = []
         newestSeen = .distantPast
         hasLoaded = false
         pendingUndo = nil
@@ -69,15 +77,38 @@ public final class ScreenshotLibrary {
     public func reload() async {
         scanGeneration += 1
         let generation = scanGeneration
-        let folder = self.folder, filter = self.filter, limit = self.limit
+        let folder = self.folder, filter = self.filter, limit = self.limit, alsoAccept = knownIDs
         let status = ScreenshotFolder.status(of: folder)
-        let result: [Screenshot]? = status == .ok
-            ? await Task.detached { try? FolderScanner.scan(folder: folder, filter: filter, limit: limit) }.value
+        let result = status == .ok
+            ? await Task.detached {
+                try? FolderScanner.scan(folder: folder, filter: filter, limit: limit, alsoAccept: alsoAccept)
+            }.value
             : nil
         guard generation == scanGeneration, folder == self.folder else { return } // a newer scan won
-        if watcher == nil, status == .ok { startWatching() } // folder came back / access granted
         self.status = result == nil && status == .ok ? .noAccess : status
-        apply(result ?? [])
+
+        // The folder was deleted, renamed away or replaced: drop the old watcher and re-arm on the
+        // current folder once it's there. While it's missing, check again every few seconds.
+        if let watcher, !watcher.isWatchingCurrentFolder {
+            watcher.stop()
+            self.watcher = nil
+        }
+        if self.status == .ok, watcher == nil { startWatching() }
+        if self.status == .missing { scheduleRetry() } else { retryTask?.cancel(); retryTask = nil }
+
+        if let result { knownIDs = result.ids }
+        apply(result?.shots ?? [])
+    }
+
+    private func scheduleRetry() {
+        guard retryTask == nil else { return }
+        let interval = retryInterval
+        retryTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64(interval * 1_000_000_000))
+            guard !Task.isCancelled, let self else { return }
+            self.retryTask = nil
+            await self.reload()
+        }
     }
 
     private func startWatching() {
@@ -137,6 +168,8 @@ public final class ScreenshotLibrary {
         }
         do { try fileManager.moveItem(at: shot.url, to: target) }
         catch { throw ActionError.failed(error.localizedDescription) }
+        ScreenshotMark.set(on: target) // keeps counting as a screenshot under any name, across relaunches
+        if let id = FileID(path: target.path) { knownIDs.insert(id) }
         let renamed = Screenshot(url: target, createdAt: shot.createdAt)
         known.insert(target)
         if let index = shots.firstIndex(of: shot) { shots[index] = renamed }

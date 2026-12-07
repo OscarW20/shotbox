@@ -47,7 +47,7 @@ public struct ScreenshotFilter: Sendable {
         let filename = url.lastPathComponent
         guard !filename.hasPrefix("."),
               Self.imageExtensions.contains(url.pathExtension.lowercased()) else { return false }
-        if spotlightCheck(url) == true { return true }
+        if ScreenshotMark.isSet(on: url) || spotlightCheck(url) == true { return true }
         return nameLooksLikeScreenshot(url.deletingPathExtension().lastPathComponent)
     }
 

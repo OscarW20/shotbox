@@ -9,6 +9,7 @@ public final class FolderWatcher: @unchecked Sendable {
     private let queue = DispatchQueue(label: "shotbox.folderwatcher")
     private var source: DispatchSourceFileSystemObject?
     private var pending: DispatchWorkItem?
+    private var watchedID: FileID?
 
     public init(folder: URL, debounce: TimeInterval = 0.2, onChange: @escaping @MainActor @Sendable () -> Void) {
         self.folder = folder
@@ -25,6 +26,7 @@ public final class FolderWatcher: @unchecked Sendable {
             stopOnQueue()
             let fd = open(folder.path, O_EVTONLY)
             guard fd >= 0 else { return false }
+            watchedID = FileID(path: folder.path)
             let source = DispatchSource.makeFileSystemObjectSource(
                 fileDescriptor: fd, eventMask: [.write, .rename, .delete, .extend, .attrib, .link], queue: queue)
             source.setEventHandler { [weak self] in self?.schedule() }
@@ -36,6 +38,12 @@ public final class FolderWatcher: @unchecked Sendable {
     }
 
     public func stop() { queue.sync { stopOnQueue() } }
+
+    /// False once the folder at this path is no longer the one being watched
+    /// (deleted, renamed away, or replaced by a new folder with the same name).
+    public var isWatchingCurrentFolder: Bool {
+        queue.sync { source != nil && watchedID != nil && FileID(path: folder.path) == watchedID }
+    }
 
     private func stopOnQueue() {
         pending?.cancel()

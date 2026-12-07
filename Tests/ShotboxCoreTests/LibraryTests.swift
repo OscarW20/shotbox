@@ -114,6 +114,83 @@ import Testing
         #expect(await waitUntil { newOnes.count == 1 })
     }
 
+    @Test func renamedShotSurvivesReloadAndRelaunchWithoutSpotlight() async throws {
+        let tmp = try TempFolder()
+        try tmp.add(shotName(1), created: Date().addingTimeInterval(-60))
+        let lib = makeLibrary(tmp)
+        await lib.start()
+        defer { lib.stop() }
+        let renamed = try lib.rename(try #require(lib.shots.first), to: "Jira bug")
+        await lib.reload()
+        #expect(lib.shots == [renamed])
+
+        let relaunched = makeLibrary(tmp) // fresh instance, like after a restart
+        await relaunched.start()
+        defer { relaunched.stop() }
+        #expect(relaunched.shots.map(\.filename) == ["Jira bug.png"])
+    }
+
+    @Test func shotRenamedInFinderStaysInTheList() async throws {
+        let tmp = try TempFolder()
+        let file = try tmp.add(shotName(1), created: Date().addingTimeInterval(-60))
+        let lib = makeLibrary(tmp)
+        await lib.start()
+        defer { lib.stop() }
+        try FileManager.default.moveItem(at: file, to: tmp.url.appendingPathComponent("bug.png"))
+        #expect(await waitUntil { lib.shots.first?.filename == "bug.png" })
+        #expect(lib.shots.count == 1)
+    }
+
+    @Test func followsAFolderThatWasDeletedAndRecreated() async throws {
+        let parent = try TempFolder()
+        let folder = parent.url.appendingPathComponent("Shots", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let lib = ScreenshotLibrary(folder: folder, filter: nameFilter, debounce: 0.05, retryInterval: 0.1)
+        var newOnes: [Screenshot] = []
+        lib.onNewScreenshot = { newOnes.append($0) }
+        await lib.start()
+        defer { lib.stop() }
+
+        try FileManager.default.removeItem(at: folder)
+        #expect(await waitUntil { lib.status == .missing })
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        #expect(await waitUntil { lib.status == .ok })
+        try Data([1]).write(to: folder.appendingPathComponent(shotName(5)))
+        #expect(await waitUntil { lib.shots.first?.filename == shotName(5) })
+        #expect(await waitUntil { newOnes.count == 1 })
+    }
+
+    @Test func followsAFolderReplacedInPlace() async throws {
+        let parent = try TempFolder()
+        let folder = parent.url.appendingPathComponent("Shots", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let lib = ScreenshotLibrary(folder: folder, filter: nameFilter, debounce: 0.05, retryInterval: 0.1)
+        await lib.start()
+        defer { lib.stop() }
+
+        // Swap in a new folder with the same name in one go (old one renamed away).
+        let fresh = parent.url.appendingPathComponent("Shots-new", isDirectory: true)
+        try FileManager.default.createDirectory(at: fresh, withIntermediateDirectories: true)
+        try FileManager.default.moveItem(at: folder, to: parent.url.appendingPathComponent("Shots-old"))
+        try FileManager.default.moveItem(at: fresh, to: folder)
+        try await Task.sleep(nanoseconds: 300_000_000)
+        try Data([1]).write(to: folder.appendingPathComponent(shotName(6)))
+        #expect(await waitUntil { lib.shots.first?.filename == shotName(6) })
+    }
+
+    @Test func startsOnAMissingFolderAndPicksItUpLater() async throws {
+        let parent = try TempFolder()
+        let folder = parent.url.appendingPathComponent("Later", isDirectory: true)
+        let lib = ScreenshotLibrary(folder: folder, filter: nameFilter, debounce: 0.05, retryInterval: 0.1)
+        await lib.start()
+        defer { lib.stop() }
+        #expect(lib.status == .missing)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        #expect(await waitUntil { lib.status == .ok })
+        try Data([1]).write(to: folder.appendingPathComponent(shotName(7)))
+        #expect(await waitUntil { lib.shots.count == 1 })
+    }
+
     /// Uses the real Trash; deletes the trashed test file afterwards.
     @Test func trashAndUndo() async throws {
         let tmp = try TempFolder()

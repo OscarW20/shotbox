@@ -46,9 +46,9 @@ Persisting the custom folder (UserDefaults) is the app's job.
 | `onNewScreenshot: ((Screenshot) -> Void)?` | called once per screenshot that lands after `start()`. Not for files already there, folder switches, or renames |
 | `start() async` | first load + watch. Safe to call again |
 | `stop()` | stop watching |
-| `reload() async` | rescan now. Call after first-run access is granted or the Mac wakes; also re-arms the watcher if the folder came back |
+| `reload() async` | rescan now. Call after first-run access is granted or the Mac wakes. If the folder is deleted, renamed or replaced, the watcher re-arms on the current folder by itself; while it's `.missing` the library re-checks every 2 s |
 | `setFolder(_:) async` | switch folder from Settings; existing shots there don't fire `onNewScreenshot` |
-| `rename(_:to:) throws -> Screenshot` | renames on disk, keeps the extension, updates `shots` in place |
+| `rename(_:to:) throws -> Screenshot` | renames on disk, keeps the extension, updates `shots` in place. Tags the file (xattr `app.shotbox.screenshot`) so it still counts as a screenshot under any name, also after a relaunch |
 | `moveToTrash(_:) throws` | to the Trash, removed from `shots`, sets `pendingUndo` |
 | `undoTrash() throws -> Screenshot?` | puts it back (as "name 2.png" if the name was taken meanwhile); nil if nothing to undo |
 | `clearUndo()` | call when the 5 s Undo bar hides; the file stays in the Trash |
@@ -60,7 +60,8 @@ Errors are `ScreenshotLibrary.ActionError` (`LocalizedError`, plain-English mess
 Which files count as screenshots: image types only (png, jpg, heic, tiff, gif, bmp, pdf; no `.mov`),
 hidden files skipped, Spotlight's `kMDItemIsScreenCapture` = true, or a filename like
 `Screenshot 2026-12-07 at 16.39.12.png` (default macOS prefixes in common languages, plus the user's
-custom prefix). "Screenshot ideas.png" doesn't count. `isScreenshot(_ url:) -> Bool`.
+custom prefix), or tagged by a Shotbox rename. Screenshots renamed in Finder stay in the list for the
+session (tracked by inode). "Screenshot ideas.png" doesn't count. `isScreenshot(_ url:) -> Bool`.
 
 ## `FolderScanner` / `FolderWatcher`
 Lower level, used by the library. `FolderScanner.scan(folder:filter:limit:)` lists screenshots newest
