@@ -1,9 +1,9 @@
-# Shotbox: design v1 (draft, waiting for Oscar's OK on PLAN.md)
+# Shotbox: design v1 (final, approved by Oscar 2026-12-07)
 
 Native macOS 14+, SwiftUI. It should feel like part of macOS: system materials, SF Symbols, system
 fonts and colours, automatic light/dark mode. No brand colours, no custom chrome.
-Built from SPEC.md. Open questions in SPEC.md don't change the layouts below; where an answer would,
-it's marked **[Q1]**…**[Q4]**.
+Built from SPEC.md (final). Oscar's answers: first run suggests turning off the macOS floating
+thumbnail; shortcut ⌥⇧S; auto-copy off by default with a setting; keep the newest 20 screenshots.
 
 ---
 
@@ -139,8 +139,10 @@ visible frame (above the Dock). Size 272 × 214 pt.
 
 - **Appears**: slides in 24 pt from the right + fades (spring 0.25 s); fade only with Reduce Motion.
   No sound: macOS already plays one.
-- **Stays** until used or closed. No timer. **[Q3]** If auto-copy is on, the Copy button starts in its
-  "Copied ✓" state.
+- **Stays** until used or closed. No timer.
+- **Auto-copy on** (Settings): the image is copied as the toast appears, and the Copy button starts in its
+  "Copied ✓" state (green tick, label "Copied"). Clicking it again re-copies. Auto-copy off: clipboard is
+  never touched until you click or press a copy key.
 - **Click image** = copy (same "Copied" tick as the panel), toast stays 1.2 s then slides out.
 - **Drag image** out = drops the file; toast slides out after a successful drop.
 - **Close** (✕, or ⌘W / Esc only if you've clicked into it): slides out. Screenshot stays in the panel.
@@ -169,8 +171,9 @@ General
 New screenshots
   Show "just taken" thumbnail   [■]
                                 Stays in the corner until you use or close it.
-  Copy to clipboard right away  [□]          ← only if [Q3] is yes
-  Keep                          20 most recent ▾     ← only if [Q4] changes
+  Auto-copy new screenshots     [□]   (off by default)
+                                Puts each new screenshot on the clipboard, so ⌘V just works.
+                                Works even when the thumbnail is off.
 
 About
   Shotbox 1.0 · Everything stays on your Mac.
@@ -204,7 +207,8 @@ Single small window, centred, 420 pt wide, shown once. Two steps, one screen eac
 If access is denied: same screen, text changes to "Shotbox can't work without this folder. You can
 allow it later from the menu bar icon." Button: "Not now" closes; the panel shows the no-access state.
 
-**Step 2: macOS thumbnail tip** **[Q1]** (skipped if Oscar says no, or if it's already off)
+**Step 2: macOS thumbnail tip** (skipped automatically if the macOS floating thumbnail is already off,
+i.e. `com.apple.screencapture show-thumbnail` is `false`)
 ```
      Make Shotbox even faster
   macOS waits about 5 seconds before saving a
@@ -215,7 +219,7 @@ allow it later from the menu bar icon." Button: "Not now" closes; the panel show
   1. Press ⌘⇧5   2. Options   3. Untick "Show Floating Thumbnail"
   [small illustration of the Options menu with the item highlighted]
 
-                     [Maybe later]  [Open screenshot options]  ← runs ⌘⇧5 for you
+                     [Maybe later]  [Open screenshot options]  ← opens the Screenshot app (⌘⇧5) for you
 ```
 Last step ends with "You're all set. Press ⌥⇧S any time." and a Done button; the panel then opens once
 so the user sees where things are.
@@ -250,4 +254,11 @@ so the user sees where things are.
 | `ShortcutRecorder` | settings | idle / recording / conflict |
 | `OnboardingSheet` | first run | 2 steps + done |
 
-Mockups are the ASCII layouts above; I'll add Figma-style PNGs if anyone wants pixel references.
+Mockups are the ASCII layouts above; the token table in section 1 is the source of truth for sizes.
+
+## 9. Decisions (final)
+- 20 screenshots kept in the panel; no "Keep" setting in v1.
+- Shortcut ⌥⇧S by default, changeable in Settings.
+- Auto-copy off by default; switch in Settings → New screenshots.
+- First run has two steps: folder access, then the macOS thumbnail tip (both skippable).
+- Settings has 5 options: folder, shortcut, open at login, show "just taken" thumbnail, auto-copy.
